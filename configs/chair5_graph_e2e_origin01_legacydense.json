@@ -1,0 +1,70 @@
+{
+  "run_name": "chair5_graph_e2e_env8_origin01_legacydense",
+  "data": {
+    "dataset_json": "rl_pd/outputs/mitsuba_chair_semantic_5samples_component1_inputs_fit_tight/batch_summary.json",
+    "num_models": 5
+  },
+  "env": {
+    "max_episode_steps": 18,
+    "target_parts": 19,
+    "action_mode": "origin_normal",
+    "observation_mode": "graph_e2e",
+    "min_child_faces": 10,
+    "target_diagonal_ratio": 0.5,
+    "success_min_parts": 2,
+    "success_max_parts": null,
+    "success_min_quality": 0.0,
+    "success_min_semantic": 0.0,
+    "use_point_m2ae": true,
+    "use_build_orientation": true
+  },
+  "reward": {
+    "split_success_reward": 1.0,
+    "split_failure_penalty": -0.5,
+    "no_split_penalty": -0.05,
+    "time_penalty": 0.1,
+    "size_progress_reward_weight": 0.0,
+    "min_size_progress_for_reward": 0.0,
+    "size_deviation_reward_weight": 1.0,
+    "terminal_missing_part_penalty": 0.0,
+    "success_bonus": 20.0,
+    "step_efficiency_multiplier": 1.0,
+    "reward_separation_margin": 1.0,
+    "failure_terminal_penalty": -10.0,
+    "terminal_over_split_penalty": 0.75,
+    "quality_weight": 0.0
+  },
+  "semantic": {
+    "enable_semantic": true,
+    "semantic_category": "Chair",
+    "semantic_weight": 10.0,
+    "semantic_cache_dir": "rl_pd/semantic_cache_chair5"
+  },
+  "gnn": {
+    "gnn_hidden": 256,
+    "gnn_layers": 3
+  },
+  "training": {
+    "n_envs": 8,
+    "timesteps": 500000,
+    "save_freq": 10000,
+    "seed": 42,
+    "learning_rate": 0.0003,
+    "batch_size": 512,
+    "buffer_size": 200000,
+    "learning_starts": 1000,
+    "train_freq": 1,
+    "gradient_steps": 1,
+    "tau": 0.005,
+    "gamma": 0.99,
+    "net_arch": [512, 512, 256],
+    "save_replay_buffer": true
+  },
+  "runtime": {
+    "policy_device": "cuda:0",
+    "env_cuda_devices": ["0", "1"],
+    "subproc_start_method": "spawn",
+    "no_worker_logs": false,
+    "show_decomposition_logs": false
+  }
+}

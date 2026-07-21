@@ -1,0 +1,13 @@
+__pycache__/
+*.py[cod]
+*.pkl
+*.pt
+*.pth
+*.ckpt
+*.zip
+events.out.tfevents.*
+
+outputs/
+semantic_cache*/
+_tensorboard_trash/
+
