@@ -1,13 +1,9 @@
 # rewards
 
-This directory will hold reward functions and reward configuration helpers.
+All active reward formulas and reward configuration switches live in
+`reward.py`.
 
-Initial target:
-
-```text
-step split reward + time penalty + simple target-size progress
-```
-
-Terminal quality rewards can be added after the Env is stable.
+- `RewardConfig`: weights and enabled/disabled flags
+- `RewardCalculator`: step, curriculum, P, AM, SEM, and terminal reward logic
 
 See `rl_pd/docs/REWARD_PLAN.md`.

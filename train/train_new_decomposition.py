@@ -97,24 +97,33 @@ _CONFIG_DESTS = {
     "observation_mode",
     "min_child_faces",
     "target_diagonal_ratio",
+    "enable_split_reward",
     "split_success_reward",
     "split_failure_penalty",
+    "enable_no_split_penalty",
     "no_split_penalty",
+    "enable_time_penalty",
     "time_penalty",
+    "enable_size_progress_reward",
     "size_progress_reward_weight",
     "min_size_progress_for_reward",
-    "size_deviation_reward_weight",
-    "terminal_missing_part_penalty",
+    "enable_printability_reward",
+    "printability_weight",
+    "enable_am_reward",
+    "am_weight",
+    "enable_am_overhang",
+    "enable_am_concavity",
+    "enable_am_roughness",
+    "enable_semantic_reward",
+    "semantic_weight",
+    "enable_terminal_result_reward",
     "success_bonus",
-    "step_efficiency_multiplier",
-    "reward_separation_margin",
     "failure_terminal_penalty",
+    "enable_origin_reward",
     "success_min_parts",
     "success_max_parts",
     "success_min_quality",
     "success_min_semantic",
-    "terminal_over_split_penalty",
-    "quality_weight",
     "no_semantic",
     "semantic_category",
     "semantic_weight",
@@ -146,6 +155,12 @@ _CONFIG_DESTS = {
     "subproc_start_method",
     "no_worker_logs",
     "show_decomposition_logs",
+    "curriculum_stage",
+    "curriculum_target_successful_splits",
+    "curriculum_max_attempts",
+    "curriculum_max_consecutive_failures",
+    "origin_inside_reward",
+    "outside_distance_weight",
 }
 
 _CONFIG_ALIASES = {
@@ -512,28 +527,18 @@ class EpisodeMetricsCallback(BaseCallback):
                 "episode_reward_no_split": "reward/no_split_total",
                 "episode_reward_time": "reward/time_total",
                 "episode_reward_size_progress": "reward/size_progress_total",
-                "episode_reward_size_deviation": "reward/size_deviation_total",
                 "episode_reward_terminal": "reward/terminal_total",
                 "reward_printability": "reward/P_printability",
-                "reward_printability_hard": "reward/P_printability_hard",
                 "reward_am": "reward/A_am",
                 "reward_semantic": "reward/S_sem",
                 "reward_terminal_raw": "reward/terminal_raw",
-                "reward_terminal_offset": "reward/terminal_offset",
                 "reward_final": "reward/final_step",
                 "reward_no_split": "reward/no_split",
                 "reward_size_progress": "reward/size_progress",
-                "reward_size_deviation": "reward/size_deviation",
                 "effective_split_success": "split/effective_success",
                 "physical_split_success": "split/physical_success",
                 "reward_success_bonus": "reward/success_bonus",
-                "reward_step_efficiency": "reward/step_efficiency",
-                "reward_over_split": "reward/over_split",
-                "reward_separation_margin": "reward/separation_margin",
-                "reward_min_success_episode": "reward/min_success_episode",
-                "reward_max_failure_episode": "reward/max_failure_episode",
                 "reward_part_count": "reward/part_count",
-                "over_split_parts": "episode/over_split_parts",
                 "hit_printability_threshold": "episode/hit_printability_threshold",
                 "hit_printability_success": "episode/hit_printability_success",
                 "selected_part_diag": "split/selected_part_diag",
@@ -544,9 +549,7 @@ class EpisodeMetricsCallback(BaseCallback):
                 "size_progress_after": "split/size_progress_after",
                 "size_progress_threshold": "split/size_progress_threshold",
                 "size_progress_meets_threshold": "split/size_progress_meets_threshold",
-                "size_deviation_score": "split/size_deviation_score",
                 "printable_ratio": "printability/printable_ratio",
-                "printable_soft_ratio": "printability/soft_ratio",
                 "am_score": "am/total",
                 "am_overhang_score": "am/overhang",
                 "am_concavity_score": "am/concavity",
@@ -558,6 +561,15 @@ class EpisodeMetricsCallback(BaseCallback):
                 "semantic_score": "sem/total",
                 "semantic_part_score": "sem/part",
                 "semantic_label_score": "sem/label",
+                "reward_origin": "reward/origin",
+                "origin_is_valid": "origin/is_valid",
+                "origin_outside_distance": "origin/outside_distance",
+                "origin_outside_distance_normalized": "origin/outside_distance_normalized",
+                "curriculum_successful_splits": "curriculum/successful_splits",
+                "curriculum_remaining_successful_splits": "curriculum/remaining_successful_splits",
+                "curriculum_target_successful_splits": "curriculum/target_successful_splits",
+                "curriculum_max_attempts": "curriculum/max_attempts",
+                "curriculum_consecutive_failures": "curriculum/consecutive_failures",
             }.items():
                 if key in info:
                     self.logger.record(tag, float(info[key]))
@@ -625,24 +637,31 @@ def _build_parser() -> argparse.ArgumentParser:
     parser.add_argument("--observation-mode", choices=["flat", "graph_e2e"], default="graph_e2e")
     parser.add_argument("--min-child-faces", type=int, default=10)
     parser.add_argument("--target-diagonal-ratio", type=float, default=0.5)
+    parser.add_argument("--enable-split-reward", action=argparse.BooleanOptionalAction, default=True)
     parser.add_argument("--split-success-reward", type=float, default=0.0)
     parser.add_argument("--split-failure-penalty", type=float, default=-0.2)
+    parser.add_argument("--enable-no-split-penalty", action=argparse.BooleanOptionalAction, default=True)
     parser.add_argument("--no-split-penalty", type=float, default=-0.3)
+    parser.add_argument("--enable-time-penalty", action=argparse.BooleanOptionalAction, default=True)
     parser.add_argument("--time-penalty", type=float, default=0.01)
+    parser.add_argument("--enable-size-progress-reward", action=argparse.BooleanOptionalAction, default=False)
     parser.add_argument("--size-progress-reward-weight", type=float, default=0.0)
     parser.add_argument("--min-size-progress-for-reward", type=float, default=0.0)
-    parser.add_argument("--size-deviation-reward-weight", type=float, default=0.0)
-    parser.add_argument("--terminal-missing-part-penalty", type=float, default=0.0)
+    parser.add_argument("--enable-printability-reward", action=argparse.BooleanOptionalAction, default=True)
+    parser.add_argument("--printability-weight", type=float, default=10.0)
+    parser.add_argument("--enable-am-reward", action=argparse.BooleanOptionalAction, default=True)
+    parser.add_argument("--am-weight", type=float, default=10.0)
+    parser.add_argument("--enable-am-overhang", action=argparse.BooleanOptionalAction, default=True)
+    parser.add_argument("--enable-am-concavity", action=argparse.BooleanOptionalAction, default=True)
+    parser.add_argument("--enable-am-roughness", action=argparse.BooleanOptionalAction, default=True)
+    parser.add_argument("--enable-semantic-reward", action=argparse.BooleanOptionalAction, default=True)
+    parser.add_argument("--enable-terminal-result-reward", action=argparse.BooleanOptionalAction, default=True)
     parser.add_argument("--success-bonus", type=float, default=10.0)
-    parser.add_argument("--step-efficiency-multiplier", type=float, default=0.5)
-    parser.add_argument("--reward-separation-margin", type=float, default=1.0)
-    parser.add_argument("--failure-terminal-penalty", type=float, default=None)
+    parser.add_argument("--failure-terminal-penalty", type=float, default=-10.0)
     parser.add_argument("--success-min-parts", type=int, default=2)
     parser.add_argument("--success-max-parts", type=int, default=None)
     parser.add_argument("--success-min-quality", type=float, default=0.0)
     parser.add_argument("--success-min-semantic", type=float, default=0.0)
-    parser.add_argument("--terminal-over-split-penalty", type=float, default=0.75)
-    parser.add_argument("--quality-weight", type=float, default=0.0)
     parser.add_argument("--no-semantic", action="store_true")
     parser.add_argument("--semantic-category", default="Chair")
     parser.add_argument("--semantic-weight", type=float, default=10.0)
@@ -675,6 +694,17 @@ def _build_parser() -> argparse.ArgumentParser:
     parser.add_argument("--subproc-start-method", default="spawn")
     parser.add_argument("--no-worker-logs", action="store_true")
     parser.add_argument("--show-decomposition-logs", action="store_true")
+    parser.add_argument(
+        "--curriculum-stage",
+        choices=["split_validity", "full"],
+        default="full",
+    )
+    parser.add_argument("--curriculum-target-successful-splits", type=int, default=3)
+    parser.add_argument("--curriculum-max-attempts", type=int, default=10)
+    parser.add_argument("--curriculum-max-consecutive-failures", type=int, default=5)
+    parser.add_argument("--origin-inside-reward", type=float, default=0.2)
+    parser.add_argument("--outside-distance-weight", type=float, default=1.0)
+    parser.add_argument("--enable-origin-reward", action=argparse.BooleanOptionalAction, default=True)
     return parser
 
 
@@ -725,7 +755,11 @@ def main() -> int:
     if worker_log_dir:
         Path(worker_log_dir).mkdir(parents=True, exist_ok=True)
 
-    semantic_enabled = not args.no_semantic
+    semantic_enabled = (
+        not args.no_semantic
+        and args.enable_semantic_reward
+        and args.curriculum_stage != "split_validity"
+    )
     semantic_cache_dir = _as_abs(args.semantic_cache_dir) if args.semantic_cache_dir else None
     if semantic_enabled and semantic_cache_dir:
         precompute_semantic_cache(
@@ -748,24 +782,31 @@ def main() -> int:
         "observation_mode": args.observation_mode,
         "min_child_faces": args.min_child_faces,
         "target_diagonal_ratio": args.target_diagonal_ratio,
+        "enable_split_reward": args.enable_split_reward,
         "split_success_reward": args.split_success_reward,
         "split_failure_penalty": args.split_failure_penalty,
+        "enable_no_split_penalty": args.enable_no_split_penalty,
         "no_split_penalty": args.no_split_penalty,
+        "enable_time_penalty": args.enable_time_penalty,
         "time_penalty": args.time_penalty,
+        "enable_size_progress_reward": args.enable_size_progress_reward,
         "size_progress_reward_weight": args.size_progress_reward_weight,
         "min_size_progress_for_reward": args.min_size_progress_for_reward,
-        "size_deviation_reward_weight": args.size_deviation_reward_weight,
-        "terminal_missing_part_penalty": args.terminal_missing_part_penalty,
+        "enable_printability_reward": args.enable_printability_reward,
+        "printability_weight": args.printability_weight,
+        "enable_am_reward": args.enable_am_reward,
+        "am_weight": args.am_weight,
+        "enable_am_overhang": args.enable_am_overhang,
+        "enable_am_concavity": args.enable_am_concavity,
+        "enable_am_roughness": args.enable_am_roughness,
+        "enable_semantic_reward": args.enable_semantic_reward,
+        "enable_terminal_result_reward": args.enable_terminal_result_reward,
         "success_bonus": args.success_bonus,
-        "step_efficiency_multiplier": args.step_efficiency_multiplier,
-        "reward_separation_margin": args.reward_separation_margin,
         "failure_terminal_penalty": args.failure_terminal_penalty,
         "success_min_parts": args.success_min_parts,
         "success_max_parts": args.success_max_parts,
         "success_min_quality": args.success_min_quality,
         "success_min_semantic": args.success_min_semantic,
-        "terminal_over_split_penalty": args.terminal_over_split_penalty,
-        "quality_weight": args.quality_weight,
         "enable_semantic": semantic_enabled,
         "semantic_category": args.semantic_category,
         "semantic_weight": args.semantic_weight,
@@ -776,6 +817,13 @@ def main() -> int:
         "gnn_device": args.gnn_device,
         "env_cuda_devices": _parse_devices(args.env_cuda_devices),
         "suppress_decomposition_logs": not args.show_decomposition_logs,
+        "curriculum_stage": args.curriculum_stage,
+        "curriculum_target_successful_splits": args.curriculum_target_successful_splits,
+        "curriculum_max_attempts": args.curriculum_max_attempts,
+        "curriculum_max_consecutive_failures": args.curriculum_max_consecutive_failures,
+        "origin_inside_reward": args.origin_inside_reward,
+        "outside_distance_weight": args.outside_distance_weight,
+        "enable_origin_reward": args.enable_origin_reward,
     }
 
     run_config = {

@@ -160,7 +160,7 @@ def run_episode(
                 "post_num_parts": int(info.get("num_parts", len(env.parts))),
                 "part_count_delta": int(info.get("part_count_delta", 0)),
                 "printable_ratio": float(info.get("printable_ratio", 0.0)),
-                "printable_soft_ratio": float(info.get("printable_soft_ratio", 0.0)),
+                "printable_ratio": float(info.get("printable_ratio", 0.0)),
                 "terminal_reason": str(info.get("terminal_reason", "")),
                 "terminated": bool(terminated),
                 "truncated": bool(truncated),

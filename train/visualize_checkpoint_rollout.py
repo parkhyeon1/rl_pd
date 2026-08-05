@@ -563,7 +563,7 @@ def run_one(
         "steps_taken": len(steps),
         "num_parts": len(env.parts),
         "printable_ratio": float(last_info.get("printable_ratio", env._printable_ratio())),
-        "printable_soft_ratio": float(last_info.get("printable_soft_ratio", env._soft_printable_ratio())),
+        "printable_ratio": float(last_info.get("printable_ratio", env._printable_ratio())),
         "reward_total": float(last_info.get("episode_reward", env.episode_reward)),
         "reward_terminal_raw": float(last_info.get("reward_terminal_raw", 0.0)),
         "reward_terminal": float(last_info.get("reward_terminal", 0.0)),

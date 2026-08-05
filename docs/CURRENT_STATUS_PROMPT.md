@@ -1,5 +1,9 @@
 # RL_PD Current Status Prompt
 
+> **2026-08-05 업데이트:** 아래 2026-07-09 reward 설명은 과거 실험 기록이다.
+> 현재 보상식은 [REWARD_CLEANUP_20260805.md](REWARD_CLEANUP_20260805.md)를
+> 우선한다.
+
 ## 2026-07-09 Failure Reward Correction
 
 - `chair5_graph_e2e_env8_origin01_legacydense_20260709_101453` was started before the failure reward correction.
@@ -143,8 +147,8 @@ python rl_pd/train/train_new_decomposition.py \
 
 학습/보상/장치 값은 명령어 옵션이 아니라 config에서 통제한다.
 보상값은 `rl_pd/configs/chair5_graph_e2e_origin01_legacydense.json`에서만 바꾼다.
-현재 config는 save_replay_buffer=true 이므로 새 checkpoint부터 replay buffer도 같이 저장한다.
-기존 save_replay_buffer=false로 저장된 checkpoint는 모델/optimizer/entropy는 resume되지만 replay buffer는 복원되지 않는다.
+현재 config는 `save_replay_buffer=false`이며 checkpoint에 replay buffer를 함께 저장하지 않는다.
+모델/optimizer/entropy는 checkpoint로 재개할 수 있지만 replay buffer는 새로 시작한다.
 현재 권장 다음 run은 `CHAIR5_ACTIVE_REWARD_AND_NEXT_RUN.md`의 legacydense fresh 명령이다.
 
 TensorBoard

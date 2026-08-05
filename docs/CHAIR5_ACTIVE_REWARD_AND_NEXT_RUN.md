@@ -1,5 +1,11 @@
 # Chair5 Active Reward And Next Run
 
+> **2026-08-05 업데이트:** 이 문서의 기존 legacydense reward 설명은 실험
+> 이력으로만 남긴다. 현재 활성 보상식은
+> [REWARD_CLEANUP_20260805.md](REWARD_CLEANUP_20260805.md)를 우선한다.
+> size-deviation, soft printability, step-efficiency, terminal offset 및
+> failure upper-bound 계산은 제거되었다.
+
 ## 2026-07-09 Failure Reward Correction
 
 `chair5_graph_e2e_env8_origin01_legacydense_20260709_101453` was started before
@@ -61,7 +67,7 @@ reward_separation_margin = 1.0
 failure_terminal_penalty = -10.0
 terminal_over_split_penalty = 0.75
 
-save_replay_buffer = true
+save_replay_buffer = false  # current default; historical runs used true
 ```
 
 ## 실제 학습 Reward

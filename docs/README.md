@@ -22,8 +22,10 @@
 | [MIGRATION_PLAN.md](MIGRATION_PLAN.md) | 레거시 `reinforcement_pd`에서 `rl_pd`로 옮기는 순서 |
 | [ENVIRONMENT_PLAN.md](ENVIRONMENT_PLAN.md) | Gymnasium Env 구조, 상태 소유권, episode 흐름 |
 | [ACTION_PLAN.md](ACTION_PLAN.md) | cut action 설계와 decomposition 연동 |
+| [ACTION_SPACE_VERSIONS.md](ACTION_SPACE_VERSIONS.md) | V1 origin-normal과 V2 three-point action의 버전·호환성 계약 |
 | [OBSERVATION_PLAN.md](OBSERVATION_PLAN.md) | 레거시 관찰값과 graph/GNN 관찰값 계획 |
 | [REWARD_PLAN.md](REWARD_PLAN.md) | reward 전체 구조 |
+| [REWARD_CLEANUP_20260805.md](REWARD_CLEANUP_20260805.md) | 2026-08-05 단순화된 현재 보상 구조와 종료 정책 메모 |
 | [QUALITY_REWARD_SPEC.md](QUALITY_REWARD_SPEC.md) | 적층제조성 quality 보상 상세 명세 |
 | [SEMANTIC_REWARD_SPEC.md](SEMANTIC_REWARD_SPEC.md) | RISurConv 기반 semantic 보상 상세 명세 |
 | [TRAINING_PLAN.md](TRAINING_PLAN.md) | 1일 학습 run 우선 전략 |

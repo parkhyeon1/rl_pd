@@ -19,25 +19,33 @@
     "use_build_orientation": true
   },
   "reward": {
+    "enable_split_reward": true,
     "split_success_reward": 1.0,
     "split_failure_penalty": -0.5,
+    "enable_no_split_penalty": true,
     "no_split_penalty": -0.05,
+    "enable_time_penalty": true,
     "time_penalty": 0.1,
+    "enable_size_progress_reward": false,
     "size_progress_reward_weight": 0.0,
     "min_size_progress_for_reward": 0.0,
-    "size_deviation_reward_weight": 1.0,
-    "terminal_missing_part_penalty": 0.0,
+    "enable_printability_reward": true,
+    "printability_weight": 10.0,
+    "enable_am_reward": true,
+    "am_weight": 10.0,
+    "enable_am_overhang": true,
+    "enable_am_concavity": true,
+    "enable_am_roughness": true,
+    "enable_semantic_reward": true,
+    "semantic_weight": 10.0,
+    "enable_terminal_result_reward": true,
     "success_bonus": 20.0,
-    "step_efficiency_multiplier": 1.0,
-    "reward_separation_margin": 1.0,
     "failure_terminal_penalty": -10.0,
-    "terminal_over_split_penalty": 0.75,
-    "quality_weight": 0.0
+    "enable_origin_reward": false
   },
   "semantic": {
     "enable_semantic": true,
     "semantic_category": "Chair",
-    "semantic_weight": 10.0,
     "semantic_cache_dir": "rl_pd/semantic_cache_chair5"
   },
   "gnn": {
@@ -58,7 +66,7 @@
     "tau": 0.005,
     "gamma": 0.99,
     "net_arch": [512, 512, 256],
-    "save_replay_buffer": true
+    "save_replay_buffer": false
   },
   "runtime": {
     "policy_device": "cuda:0",

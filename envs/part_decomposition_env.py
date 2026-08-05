@@ -19,6 +19,7 @@ from observation import PartGraphState, build_compact_observation
 from observation.spec import EMBEDDING_DIM, OBSERVATION_DIM
 from observation.split_policy import part_aabb_diagonal
 from rl_pd.engine import DEFAULT_GEOM_OPTS, split_mesh_plane
+from rl_pd.rewards import RewardCalculator, RewardConfig
 
 
 GnnForward = Callable[[np.ndarray, np.ndarray, np.ndarray], np.ndarray]
@@ -85,21 +86,6 @@ def _longest_axis_normal(mesh: trimesh.Trimesh) -> np.ndarray:
     return normal
 
 
-def _convex_volume(mesh: trimesh.Trimesh) -> float:
-    try:
-        from scipy.spatial import ConvexHull
-
-        vertices = np.asarray(mesh.vertices, dtype=np.float64)
-        if vertices.shape[0] < 4:
-            return abs(float(mesh.volume))
-        return max(float(ConvexHull(vertices).volume), abs(float(mesh.volume)))
-    except Exception:
-        try:
-            return max(float(mesh.convex_hull.volume), abs(float(mesh.volume)))
-        except Exception:
-            return abs(float(mesh.volume))
-
-
 class PartDecompositionEnv(gym.Env):
     """
     RL environment using ``rl_pd.engine.split_mesh_plane``.
@@ -119,19 +105,27 @@ class PartDecompositionEnv(gym.Env):
         action_mode: str = "normal",
         min_child_faces: int = 10,
         target_diagonal_ratio: float = 0.5,
+        enable_split_reward: bool = True,
         split_success_reward: float = 0.0,
         split_failure_penalty: float = -0.2,
+        enable_no_split_penalty: bool = True,
         no_split_penalty: float = -0.3,
+        enable_time_penalty: bool = True,
         time_penalty: float = 0.01,
+        enable_size_progress_reward: bool = False,
         size_progress_reward_weight: float = 0.0,
         min_size_progress_for_reward: float = 0.0,
-        size_deviation_reward_weight: float = 0.0,
-        terminal_missing_part_penalty: float = 0.0,
+        enable_printability_reward: bool = True,
+        printability_weight: float = 10.0,
+        enable_am_reward: bool = True,
+        am_weight: float = 10.0,
+        enable_am_overhang: bool = True,
+        enable_am_concavity: bool = True,
+        enable_am_roughness: bool = True,
+        enable_semantic_reward: bool = True,
+        enable_terminal_result_reward: bool = True,
         success_bonus: float = 10.0,
-        step_efficiency_multiplier: float = 0.5,
-        reward_separation_margin: float = 1.0,
-        failure_terminal_penalty: float | None = None,
-        quality_weight: float = 0.0,
+        failure_terminal_penalty: float = -10.0,
         enable_semantic: bool = True,
         semantic_category: str = "Airplane",
         semantic_weight: float = 10.0,
@@ -139,7 +133,6 @@ class PartDecompositionEnv(gym.Env):
         success_max_parts: int | None = None,
         success_min_quality: float = 0.0,
         success_min_semantic: float = 0.0,
-        terminal_over_split_penalty: float = 0.75,
         semantic_cache_dir: str | Path | None = None,
         use_point_m2ae: bool = False,
         use_build_orientation: bool = True,
@@ -149,6 +142,13 @@ class PartDecompositionEnv(gym.Env):
         env_cuda_devices: Sequence[str | int] | None = None,
         rank: int = 0,
         suppress_decomposition_logs: bool = True,
+        curriculum_stage: str = "full",
+        curriculum_target_successful_splits: int = 3,
+        curriculum_max_attempts: int = 10,
+        curriculum_max_consecutive_failures: int = 5,
+        origin_inside_reward: float = 0.2,
+        outside_distance_weight: float = 1.0,
+        enable_origin_reward: bool = True,
     ) -> None:
         super().__init__()
         if not mesh_paths:
@@ -157,6 +157,8 @@ class PartDecompositionEnv(gym.Env):
             raise ValueError("action_mode must be 'normal' or 'origin_normal'")
         if observation_mode not in {"flat", "graph_e2e"}:
             raise ValueError("observation_mode must be 'flat' or 'graph_e2e'")
+        if curriculum_stage not in {"split_validity", "full"}:
+            raise ValueError("curriculum_stage must be 'split_validity' or 'full'")
 
         self.mesh_paths = [str(Path(p).resolve()) for p in mesh_paths]
         self.max_episode_steps = int(max_episode_steps)
@@ -164,24 +166,35 @@ class PartDecompositionEnv(gym.Env):
         self.action_mode = action_mode
         self.min_child_faces = int(min_child_faces)
         self.target_diagonal_ratio = float(target_diagonal_ratio)
-        self.split_success_reward = float(split_success_reward)
-        self.split_failure_penalty = float(split_failure_penalty)
-        self.no_split_penalty = float(no_split_penalty)
-        self.time_penalty = float(time_penalty)
-        self.size_progress_reward_weight = float(size_progress_reward_weight)
-        self.min_size_progress_for_reward = float(min_size_progress_for_reward)
-        self.size_deviation_reward_weight = float(size_deviation_reward_weight)
-        self.terminal_missing_part_penalty = float(terminal_missing_part_penalty)
-        self.success_bonus = float(success_bonus)
-        self.step_efficiency_multiplier = float(step_efficiency_multiplier)
-        self.reward_separation_margin = float(reward_separation_margin)
-        self.failure_terminal_penalty = (
-            float(failure_terminal_penalty)
-            if failure_terminal_penalty is not None
-            else None
+        self.reward_config = RewardConfig(
+            enable_split_reward=bool(enable_split_reward),
+            split_success_reward=float(split_success_reward),
+            split_failure_penalty=float(split_failure_penalty),
+            enable_no_split_penalty=bool(enable_no_split_penalty),
+            no_split_penalty=float(no_split_penalty),
+            enable_time_penalty=bool(enable_time_penalty),
+            time_penalty=float(time_penalty),
+            enable_size_progress_reward=bool(enable_size_progress_reward),
+            size_progress_reward_weight=float(size_progress_reward_weight),
+            min_size_progress_for_reward=float(min_size_progress_for_reward),
+            enable_printability_reward=bool(enable_printability_reward),
+            printability_weight=float(printability_weight),
+            enable_am_reward=bool(enable_am_reward),
+            am_weight=float(am_weight),
+            enable_am_overhang=bool(enable_am_overhang),
+            enable_am_concavity=bool(enable_am_concavity),
+            enable_am_roughness=bool(enable_am_roughness),
+            enable_semantic_reward=bool(enable_semantic_reward and enable_semantic),
+            semantic_weight=float(semantic_weight),
+            enable_terminal_result_reward=bool(enable_terminal_result_reward),
+            success_bonus=float(success_bonus),
+            failure_terminal_penalty=float(failure_terminal_penalty),
+            enable_origin_reward=bool(enable_origin_reward),
+            origin_inside_reward=float(origin_inside_reward),
+            outside_distance_weight=float(outside_distance_weight),
         )
-        self.quality_weight = float(quality_weight)
-        self.enable_semantic = bool(enable_semantic)
+        self.reward_calculator = RewardCalculator(self.reward_config, part_aabb_diagonal)
+        self.enable_semantic = bool(enable_semantic and enable_semantic_reward)
         self.semantic_category = semantic_category
         self.semantic_weight = float(semantic_weight)
         self.success_min_parts = int(success_min_parts)
@@ -192,14 +205,23 @@ class PartDecompositionEnv(gym.Env):
         )
         self.success_min_quality = float(success_min_quality)
         self.success_min_semantic = float(success_min_semantic)
-        self.terminal_over_split_penalty = float(terminal_over_split_penalty)
         self.semantic_cache_dir = str(semantic_cache_dir) if semantic_cache_dir else None
         self.use_point_m2ae = bool(use_point_m2ae)
         self.use_build_orientation = bool(use_build_orientation)
         self.observation_mode = observation_mode
         self.rank = int(rank)
         self.suppress_decomposition_logs = bool(suppress_decomposition_logs)
-        self.max_graph_parts = self.max_episode_steps + 1
+        self.curriculum_stage = curriculum_stage
+        self.curriculum_target_successful_splits = int(curriculum_target_successful_splits)
+        self.curriculum_max_attempts = int(curriculum_max_attempts)
+        self.curriculum_max_consecutive_failures = int(curriculum_max_consecutive_failures)
+        if self.curriculum_target_successful_splits <= 0:
+            raise ValueError("curriculum_target_successful_splits must be positive")
+        if self.curriculum_max_attempts < self.curriculum_target_successful_splits:
+            raise ValueError("curriculum_max_attempts must be >= target successful splits")
+        if self.curriculum_max_consecutive_failures <= 0:
+            raise ValueError("curriculum_max_consecutive_failures must be positive")
+        self.max_graph_parts = max(self.max_episode_steps, self.curriculum_max_attempts) + 1
         self.max_graph_edges = self.max_graph_parts * (self.max_graph_parts - 1)
         self.global_feature_dim = 5
 
@@ -283,16 +305,7 @@ class PartDecompositionEnv(gym.Env):
         self.parts: List[PartEntry] = []
         self.graph = PartGraphState()
         self.episode_reward = 0.0
-        self.episode_reward_split = 0.0
-        self.episode_reward_no_split = 0.0
-        self.episode_reward_time = 0.0
-        self.episode_reward_size_progress = 0.0
-        self.episode_reward_size_deviation = 0.0
-        self.episode_reward_terminal = 0.0
-        self.episode_split_success_count = 0
-        self.episode_effective_split_success_count = 0
-        self.episode_split_failure_count = 0
-        self._validate_reward_bounds()
+        self.consecutive_split_failures = 0
 
     @staticmethod
     def _default_success_max_parts(category: str) -> int | None:
@@ -334,7 +347,7 @@ class PartDecompositionEnv(gym.Env):
             raise RuntimeError(f"GNN checkpoint load failed in env rank {self.rank}") from exc
 
     def _build_semantic_manager(self):
-        if not self.enable_semantic:
+        if not self.enable_semantic or self.curriculum_stage == "split_validity":
             return None
         try:
             legacy_dir = (
@@ -394,15 +407,8 @@ class PartDecompositionEnv(gym.Env):
 
         self.step_count = 0
         self.episode_reward = 0.0
-        self.episode_reward_split = 0.0
-        self.episode_reward_no_split = 0.0
-        self.episode_reward_time = 0.0
-        self.episode_reward_size_progress = 0.0
-        self.episode_reward_size_deviation = 0.0
-        self.episode_reward_terminal = 0.0
-        self.episode_split_success_count = 0
-        self.episode_effective_split_success_count = 0
-        self.episode_split_failure_count = 0
+        self.reward_calculator.reset_episode()
+        self.consecutive_split_failures = 0
         self.parts = [PartEntry("Part_0", self.original_mesh.copy())]
         self.graph = PartGraphState()
         self.graph.reset_single_part("Part_0")
@@ -443,6 +449,9 @@ class PartDecompositionEnv(gym.Env):
         size_progress_before = 0.0
         size_progress_after = 0.0
         n_output_parts = 0
+        origin_is_valid = False
+        origin_outside_distance = 0.0
+        origin_outside_distance_normalized = 0.0
 
         if self.parts:
             self._assert_part_graph_sync()
@@ -457,6 +466,11 @@ class PartDecompositionEnv(gym.Env):
             parent = self.parts[selected_idx]
             selected_id = parent.part_id
             origin, normal = self._action_to_plane(action, parent.mesh)
+            (
+                origin_is_valid,
+                origin_outside_distance,
+                origin_outside_distance_normalized,
+            ) = self._origin_validity(parent.mesh, origin)
             try:
                 out_parts, report = self._split(parent.mesh, origin, normal)
                 n_output_parts = len(out_parts)
@@ -498,6 +512,11 @@ class PartDecompositionEnv(gym.Env):
                 split_reason = type(exc).__name__
                 report = {"status": "error", "reason": split_reason, "detail": str(exc)}
 
+        if split_success:
+            self.consecutive_split_failures = 0
+        else:
+            self.consecutive_split_failures += 1
+
         part_count = len(self.parts)
         hit_part_cap = (
             self.success_max_parts is not None
@@ -512,22 +531,65 @@ class PartDecompositionEnv(gym.Env):
             and hit_min_parts
             and hit_max_parts
         )
-        terminal = hit_printability_success or hit_time_limit or hit_part_cap
-        terminal_reason = (
-            "success_threshold"
-            if hit_printability_success
-            else "over_split"
-            if hit_part_cap
-            else "time_limit" if hit_time_limit else ""
-        )
-        reward_info = self._reward_info(
-            split_success=split_success,
-            previous_part_count=previous_part_count,
-            terminal=terminal,
-            hit_part_cap=hit_part_cap,
-            hit_printability_success=hit_printability_success,
-            size_progress=size_progress,
-        )
+        if self.curriculum_stage == "split_validity":
+            hit_curriculum_target = (
+                self.reward_calculator.episode_split_success_count + int(split_success)
+                >= self.curriculum_target_successful_splits
+            )
+            hit_attempt_limit = self.step_count >= self.curriculum_max_attempts
+            hit_consecutive_failure_limit = (
+                self.consecutive_split_failures >= self.curriculum_max_consecutive_failures
+            )
+            terminal = hit_curriculum_target or hit_attempt_limit or hit_consecutive_failure_limit
+            terminal_reason = (
+                "curriculum_target"
+                if hit_curriculum_target
+                else "consecutive_split_failures"
+                if hit_consecutive_failure_limit
+                else "attempt_limit" if hit_attempt_limit else ""
+            )
+            reward_info = self.reward_calculator.calculate_split_validity(
+                split_success=split_success,
+                origin_is_valid=origin_is_valid,
+                origin_outside_distance=origin_outside_distance,
+                origin_outside_distance_normalized=origin_outside_distance_normalized,
+                terminal=terminal,
+                is_success=hit_curriculum_target,
+                target_successful_splits=self.curriculum_target_successful_splits,
+                step_count=self.step_count,
+                printable_ratio=self._printable_ratio(),
+            )
+        else:
+            terminal = hit_printability_success or hit_time_limit or hit_part_cap
+            terminal_reason = (
+                "success_threshold"
+                if hit_printability_success
+                else "over_split"
+                if hit_part_cap
+                else "time_limit" if hit_time_limit else ""
+            )
+            orientation_infos = (
+                self._terminal_orientation_infos()
+                if terminal and self.reward_config.enable_am_reward
+                else []
+            )
+            reward_info = self.reward_calculator.calculate_full(
+                split_success=split_success,
+                previous_part_count=previous_part_count,
+                parts=[entry.mesh for entry in self.parts],
+                part_ids=[entry.part_id for entry in self.parts],
+                original_diagonal=self.original_diagonal,
+                target_diagonal_ratio=self.target_diagonal_ratio,
+                target_parts=self.target_parts,
+                success_max_parts=self.success_max_parts,
+                terminal=terminal,
+                hit_part_cap=hit_part_cap,
+                is_success=hit_printability_success,
+                size_progress=size_progress,
+                step_count=self.step_count,
+                orientation_infos=orientation_infos,
+                semantic_manager=self.semantic_manager,
+            )
         reward = float(reward_info["step_reward"])
         self.episode_reward += reward
         is_success = bool(reward_info.get("is_success", 0.0))
@@ -551,6 +613,13 @@ class PartDecompositionEnv(gym.Env):
             "size_progress": float(size_progress),
             "size_progress_before": float(size_progress_before),
             "size_progress_after": float(size_progress_after),
+            "curriculum_stage_split_validity": float(self.curriculum_stage == "split_validity"),
+            "curriculum_target_successful_splits": float(self.curriculum_target_successful_splits),
+            "curriculum_max_attempts": float(self.curriculum_max_attempts),
+            "curriculum_consecutive_failures": float(self.consecutive_split_failures),
+            "origin_is_valid": float(origin_is_valid),
+            "origin_outside_distance": float(origin_outside_distance),
+            "origin_outside_distance_normalized": float(origin_outside_distance_normalized),
             "terminal_reason": terminal_reason,
             "hit_part_cap": float(hit_part_cap),
             "hit_printability_threshold": float(hit_printability_threshold),
@@ -568,58 +637,6 @@ class PartDecompositionEnv(gym.Env):
 
         obs = self._build_observation()
         return obs, reward, terminated, truncated, info
-
-    def _max_positive_step_return(self) -> float:
-        split_return = self.max_episode_steps * max(
-            self.split_success_reward - self.time_penalty,
-            0.0,
-        )
-        max_progress_per_step = 1.0 / max(self.target_diagonal_ratio, 1e-8)
-        size_progress_return = (
-            self.max_episode_steps
-            * max(self.size_progress_reward_weight, 0.0)
-            * max_progress_per_step
-        )
-        size_deviation_return = (
-            self.max_episode_steps
-            * max(self.size_deviation_reward_weight, 0.0)
-        )
-        return split_return + size_progress_return + size_deviation_return
-
-    def _max_failure_episode_return(self) -> float:
-        if self.failure_terminal_penalty is not None:
-            return self.failure_terminal_penalty
-        return -self.reward_separation_margin
-
-    def _min_step_return(self) -> float:
-        valid_split_return = self.split_success_reward - self.time_penalty
-        failed_split_return = self.split_failure_penalty + self.no_split_penalty - self.time_penalty
-        return min(valid_split_return, failed_split_return, 0.0)
-
-    def _min_success_episode_return(self) -> float:
-        return self.success_bonus + self.max_episode_steps * self._min_step_return()
-
-    def _validate_reward_bounds(self) -> None:
-        if self.step_efficiency_multiplier < 0.0:
-            raise ValueError("step_efficiency_multiplier must be non-negative")
-        if self.size_progress_reward_weight < 0.0:
-            raise ValueError("size_progress_reward_weight must be non-negative")
-        if self.min_size_progress_for_reward < 0.0:
-            raise ValueError("min_size_progress_for_reward must be non-negative")
-        if self.size_deviation_reward_weight < 0.0:
-            raise ValueError("size_deviation_reward_weight must be non-negative")
-        if self.failure_terminal_penalty is not None and self.failure_terminal_penalty > 0.0:
-            raise ValueError("failure_terminal_penalty must be non-positive")
-        if self.reward_separation_margin <= 0.0:
-            raise ValueError("reward_separation_margin must be positive")
-        min_success = self._min_success_episode_return()
-        if min_success <= 0.0:
-            raise ValueError(
-                "Reward bounds invalid: worst successful episode can be non-positive. "
-                f"success_bonus={self.success_bonus}, max_episode_steps={self.max_episode_steps}, "
-                f"min_step_return={self._min_step_return():.6f}, "
-                f"min_success_episode_return={min_success:.6f}"
-            )
 
     def _split(
         self,
@@ -667,6 +684,63 @@ class PartDecompositionEnv(gym.Env):
         normal = _safe_unit(normal_action, fallback)
         return origin.astype(np.float64), normal.astype(np.float64)
 
+    def _origin_validity(
+        self,
+        mesh: trimesh.Trimesh,
+        origin: np.ndarray,
+    ) -> Tuple[bool, float, float]:
+        """Return inside-or-surface validity and normalized outside distance."""
+        point = np.asarray(origin, dtype=np.float64).reshape(1, 3)
+        mesh_diag = max(part_aabb_diagonal(mesh), 1e-8)
+        surface_tol = max(mesh_diag * 1e-6, 1e-9)
+        try:
+            _, distances, _ = trimesh.proximity.closest_point_naive(mesh, point)
+            surface_distance = float(distances[0])
+        except Exception:
+            surface_distance = float("inf")
+
+        inside = False
+        try:
+            inside = bool(mesh.contains(point)[0])
+        except Exception:
+            try:
+                # trimesh signed distance is positive inside and negative outside.
+                signed_distance = float(trimesh.proximity.signed_distance(mesh, point)[0])
+                inside = signed_distance >= -surface_tol
+                if not np.isfinite(surface_distance):
+                    surface_distance = abs(signed_distance)
+            except Exception:
+                inside = False
+
+        valid = bool(inside or surface_distance <= surface_tol)
+        outside_distance = 0.0 if valid else max(0.0, surface_distance)
+        if not np.isfinite(outside_distance):
+            outside_distance = mesh_diag
+        normalized = outside_distance / max(self.original_diagonal, 1e-8)
+        return valid, float(outside_distance), float(normalized)
+
+    def _split_validity_reward_info(
+        self,
+        *,
+        split_success: bool,
+        origin_is_valid: bool,
+        origin_outside_distance: float,
+        origin_outside_distance_normalized: float,
+        terminal: bool,
+        is_success: bool,
+    ) -> Dict[str, Any]:
+        return self.reward_calculator.calculate_split_validity(
+            split_success=split_success,
+            origin_is_valid=origin_is_valid,
+            origin_outside_distance=origin_outside_distance,
+            origin_outside_distance_normalized=origin_outside_distance_normalized,
+            terminal=terminal,
+            is_success=is_success,
+            target_successful_splits=self.curriculum_target_successful_splits,
+            step_count=self.step_count,
+            printable_ratio=self._printable_ratio(),
+        )
+
     def _reward_info(
         self,
         *,
@@ -677,261 +751,51 @@ class PartDecompositionEnv(gym.Env):
         hit_printability_success: bool,
         size_progress: float,
     ) -> Dict[str, Any]:
-        printable_ratio = self._printable_ratio()
-        printable_soft_ratio = self._soft_printable_ratio()
-        avg_size_deviation = self._avg_size_deviation()
-        size_deviation_score = self._size_deviation_score()
-        size_progress_value = max(0.0, float(size_progress))
-        size_progress_meets_threshold = (
-            True
-            if self.min_size_progress_for_reward <= 0.0
-            else size_progress_value > self.min_size_progress_for_reward
+        orientation_infos = (
+            self._terminal_orientation_infos()
+            if terminal and self.reward_config.enable_am_reward
+            else []
         )
-        physical_split_success = split_success and len(self.parts) > previous_part_count
-        effective_split_success = physical_split_success and size_progress_meets_threshold
-        reward_split = self.split_success_reward if split_success else self.split_failure_penalty
-        reward_no_split = 0.0 if effective_split_success else self.no_split_penalty
-        reward_time = -self.time_penalty
-        reward_size_progress = (
-            self.size_progress_reward_weight * size_progress_value
-            if effective_split_success
-            else 0.0
+        return self.reward_calculator.calculate_full(
+            split_success=split_success,
+            previous_part_count=previous_part_count,
+            parts=[entry.mesh for entry in self.parts],
+            part_ids=[entry.part_id for entry in self.parts],
+            original_diagonal=self.original_diagonal,
+            target_diagonal_ratio=self.target_diagonal_ratio,
+            target_parts=self.target_parts,
+            success_max_parts=self.success_max_parts,
+            terminal=terminal,
+            hit_part_cap=hit_part_cap,
+            is_success=hit_printability_success,
+            size_progress=size_progress,
+            step_count=self.step_count,
+            orientation_infos=orientation_infos,
+            semantic_manager=self.semantic_manager,
         )
-        reward_size_deviation = (
-            self.size_deviation_reward_weight * size_deviation_score
-            if physical_split_success
-            else 0.0
-        )
-        reward = (
-            reward_split
-            + reward_no_split
-            + reward_time
-            + reward_size_progress
-            + reward_size_deviation
-        )
-
-        self.episode_reward_split += float(reward_split)
-        self.episode_reward_no_split += float(reward_no_split)
-        self.episode_reward_time += float(reward_time)
-        self.episode_reward_size_progress += float(reward_size_progress)
-        self.episode_reward_size_deviation += float(reward_size_deviation)
-        if split_success:
-            self.episode_split_success_count += 1
-        else:
-            self.episode_split_failure_count += 1
-        if effective_split_success:
-            self.episode_effective_split_success_count += 1
-
-        remaining_part_capacity = max(0, self.target_parts - len(self.parts))
-        over_split_parts = (
-            max(0, len(self.parts) - self.success_max_parts)
-            if self.success_max_parts is not None
-            else 0
-        )
-        reward_part_count = 0.0
-        is_success = bool(hit_printability_success)
-        reward_printability = 0.0
-        reward_printability_hard = 0.0
-        reward_am = 0.0
-        reward_semantic = 0.0
-        reward_success_bonus = 0.0
-        reward_step_efficiency = 0.0
-        reward_over_split = 0.0
-        reward_terminal = 0.0
-        reward_terminal_raw = 0.0
-        reward_terminal_offset = 0.0
-        am_info: Dict[str, Any] = {
-            "am_score": 0.0,
-            "am_overhang_score": 0.0,
-            "am_concavity_score": 0.0,
-            "am_roughness_score": 0.0,
-            "am_overhang_raw": 0.0,
-            "am_concavity_raw": 0.0,
-            "am_roughness_raw": 0.0,
-            "am_orientation_success": 0.0,
-        }
-        semantic_info: Dict[str, Any] = {}
-
-        if terminal:
-            reward_printability = 10.0 * printable_soft_ratio
-            reward_printability_hard = 10.0 * printable_ratio
-            am_info = self._terminal_am_info()
-            reward_am = float(am_info["am_score"])
-            semantic_info = self._semantic_reward_info()
-            reward_semantic = float(semantic_info.get("reward_semantic", 0.0))
-            reward_success_bonus = self.success_bonus if is_success else 0.0
-            reward_over_split = -self.terminal_over_split_penalty * over_split_parts
-            if is_success:
-                steps_saved = max(0, self.max_episode_steps - self.step_count)
-                reward_step_efficiency = steps_saved * self.step_efficiency_multiplier
-            reward_terminal_raw = reward_printability + reward_am + reward_semantic
-            if is_success:
-                # Success already guarantees P=10. Subtract only that floor so
-                # the explicit success bonus remains a real success objective.
-                reward_terminal_offset = 10.0
-                reward_terminal = (
-                    reward_terminal_raw
-                    + reward_success_bonus
-                    + reward_step_efficiency
-                    + reward_over_split
-                    - reward_terminal_offset
-                )
-            else:
-                # P + AM + SEM is bounded by 30. Subtract that raw upper bound
-                # and the maximum positive step accumulation so a terminal
-                # failure cannot become positive just by making many cuts.
-                max_positive_step_return = self._max_positive_step_return()
-                if self.failure_terminal_penalty is None:
-                    reward_terminal_offset = (
-                        30.0
-                        + max_positive_step_return
-                        + self.reward_separation_margin
-                    )
-                else:
-                    reward_terminal_offset = (
-                        30.0
-                        + max_positive_step_return
-                        - self.failure_terminal_penalty
-                    )
-                reward_terminal = reward_terminal_raw + reward_over_split - reward_terminal_offset
-            self.episode_reward_terminal += float(reward_terminal)
-            reward += reward_terminal
-
-        return {
-            "step_reward": float(reward),
-            "reward_split": float(reward_split),
-            "reward_no_split": float(reward_no_split),
-            "reward_time": float(reward_time),
-            "reward_size_progress": float(reward_size_progress),
-            "reward_size_deviation": float(reward_size_deviation),
-            "reward_printability": float(reward_printability),
-            "reward_printability_hard": float(reward_printability_hard),
-            "reward_am": float(reward_am),
-            "reward_semantic": float(reward_semantic),
-            "reward_terminal": float(reward_terminal),
-            "reward_terminal_raw": float(reward_terminal_raw),
-            "reward_terminal_offset": float(reward_terminal_offset),
-            "reward_final": float(reward),
-            "avg_size_deviation": float(avg_size_deviation),
-            "size_deviation_score": float(size_deviation_score),
-            "printable_ratio": float(printable_ratio),
-            "printable_soft_ratio": float(printable_soft_ratio),
-            "reward_step_efficiency": float(reward_step_efficiency),
-            "reward_success_bonus": float(reward_success_bonus),
-            "reward_over_split": float(reward_over_split),
-            "reward_separation_margin": float(self.reward_separation_margin),
-            "reward_min_success_episode": float(self._min_success_episode_return()),
-            "reward_max_failure_episode": float(self._max_failure_episode_return()),
-            "reward_part_count": float(reward_part_count),
-            "over_split_parts": float(over_split_parts),
-            "success_max_parts": float(self.success_max_parts) if self.success_max_parts is not None else -1.0,
-            "missing_splits": float(remaining_part_capacity),
-            "remaining_part_capacity": float(remaining_part_capacity),
-            "target_parts": float(self.target_parts),
-            "hit_part_cap": float(hit_part_cap),
-            "hit_printability_success": float(hit_printability_success),
-            "effective_split_success": float(effective_split_success),
-            "physical_split_success": float(physical_split_success),
-            "size_progress_threshold": float(self.min_size_progress_for_reward),
-            "size_progress_meets_threshold": float(size_progress_meets_threshold),
-            "split_efficiency": float((len(self.parts) - 1) / max(1, self.step_count)),
-            "is_success": float(is_success),
-            "episode_reward_split": float(self.episode_reward_split),
-            "episode_reward_no_split": float(self.episode_reward_no_split),
-            "episode_reward_time": float(self.episode_reward_time),
-            "episode_reward_size_progress": float(self.episode_reward_size_progress),
-            "episode_reward_size_deviation": float(self.episode_reward_size_deviation),
-            "episode_reward_terminal": float(self.episode_reward_terminal),
-            "episode_split_success_count": float(self.episode_split_success_count),
-            "episode_effective_split_success_count": float(self.episode_effective_split_success_count),
-            "episode_split_failure_count": float(self.episode_split_failure_count),
-            **am_info,
-            **semantic_info,
-        }
 
     def _printable_ratio(self) -> float:
-        if not self.parts:
-            return 0.0
-        threshold = self.original_diagonal * self.target_diagonal_ratio
-        printable = 0
-        for entry in self.parts:
-            if part_aabb_diagonal(entry.mesh) <= threshold:
-                printable += 1
-        return printable / len(self.parts)
-
-    def _soft_printable_ratio(self) -> float:
-        if not self.parts:
-            return 0.0
-        threshold = max(self.original_diagonal * self.target_diagonal_ratio, 1e-8)
-        scores = []
-        for entry in self.parts:
-            diag = max(part_aabb_diagonal(entry.mesh), 1e-8)
-            scores.append(min(1.0, threshold / diag))
-        return float(np.mean(scores))
+        return self.reward_calculator.printable_ratio(
+            [entry.mesh for entry in self.parts],
+            self.original_diagonal,
+            self.target_diagonal_ratio,
+        )
 
     def _avg_size_deviation(self) -> float:
-        if not self.parts:
-            return 1.0
-        deviations = []
-        for entry in self.parts:
-            ratio = part_aabb_diagonal(entry.mesh) / self.original_diagonal
-            deviations.append(abs(ratio - self.target_diagonal_ratio))
-        return float(np.mean(deviations))
-
-    def _size_deviation_score(self) -> float:
-        if not self.parts:
-            return 0.0
-        target = max(self.target_diagonal_ratio, 1e-8)
-        scores = []
-        for entry in self.parts:
-            ratio = part_aabb_diagonal(entry.mesh) / self.original_diagonal
-            deviation = abs(ratio - self.target_diagonal_ratio)
-            scores.append(1.0 - min(1.0, deviation / target))
-        return float(np.mean(scores))
+        return self.reward_calculator.average_size_deviation(
+            [entry.mesh for entry in self.parts],
+            self.original_diagonal,
+            self.target_diagonal_ratio,
+        )
 
     def _current_concavity(self) -> float:
-        if not self.parts:
-            return 1.0
-        vals = []
-        for entry in self.parts:
-            vol = abs(float(entry.mesh.volume))
-            hull = max(_convex_volume(entry.mesh), 1e-12)
-            vals.append(max(0.0, min(1.0, (hull - vol) / hull)))
-        return float(np.mean(vals))
+        return self.reward_calculator._concavity([entry.mesh for entry in self.parts])
 
     def _terminal_am_info(self) -> Dict[str, float]:
-        concavity_raw = max(0.0, min(1.0, self._current_concavity()))
-        orientation_infos = self._terminal_orientation_infos()
-
-        overhang_score = 0.0
-        concavity_score = (10.0 / 3.0) * (1.0 - concavity_raw)
-        roughness_score = 0.0
-        overhang_raw = 0.0
-        roughness_raw = 0.0
-        orientation_success = 0.0
-        if orientation_infos:
-            total_area = sum(float(info.get("total_area", 0.0)) for info in orientation_infos)
-            total_area = max(total_area, 1e-12)
-            if total_area > 1e-12:
-                orientation_success = 1.0
-                overhang_raw = sum(float(info.get("overhang_value", 0.0)) for info in orientation_infos) / total_area
-                roughness_raw = sum(float(info.get("roughness_value", 0.0)) for info in orientation_infos) / total_area
-                overhang_raw = max(0.0, min(1.0, overhang_raw))
-                roughness_raw = max(0.0, min(1.0, roughness_raw))
-                overhang_score = (10.0 / 3.0) * (1.0 - overhang_raw)
-                roughness_score = (10.0 / 3.0) * (1.0 - roughness_raw)
-
-        am_score = concavity_score + overhang_score + roughness_score
-        return {
-            "am_score": float(am_score),
-            "am_overhang_score": float(overhang_score),
-            "am_concavity_score": float(concavity_score),
-            "am_roughness_score": float(roughness_score),
-            "am_overhang_raw": float(overhang_raw),
-            "am_concavity_raw": float(concavity_raw),
-            "am_roughness_raw": float(roughness_raw),
-            "am_orientation_success": float(orientation_success),
-        }
+        return self.reward_calculator.am_info(
+            [entry.mesh for entry in self.parts],
+            self._terminal_orientation_infos(),
+        )
 
     def _terminal_orientation_infos(self) -> List[Dict[str, Any]]:
         if not self.use_build_orientation:
@@ -955,30 +819,12 @@ class PartDecompositionEnv(gym.Env):
                 os.chdir(cwd)
 
     def _semantic_reward_info(self) -> Dict[str, Any]:
-        if self.semantic_manager is None:
-            if self.enable_semantic:
-                raise RuntimeError("semantic manager is missing while semantic reward is enabled")
-            return {
-                "reward_semantic": 0.0,
-                "semantic_score": 0.0,
-                "semantic_part_score": 0.0,
-                "semantic_label_score": 0.0,
-                "semantic_penalty": 1.0,
-            }
         try:
-            part_ids = [entry.part_id for entry in self.parts]
-            sem = self.semantic_manager.calculate_semantic_reward(
+            return self.reward_calculator.semantic_info(
+                self.semantic_manager,
                 [entry.mesh for entry in self.parts],
-                {},
-                part_ids,
+                [entry.part_id for entry in self.parts],
             )
-            return {
-                "reward_semantic": float(sem.get("semantic_reward", 0.0)),
-                "semantic_score": float(sem.get("avg_score", sem.get("avg_consistency", 0.0))),
-                "semantic_part_score": float(sem.get("part_avg_score", 0.0)),
-                "semantic_label_score": float(sem.get("label_avg_score", 0.0)),
-                "semantic_penalty": float(sem.get("avg_penalty", 1.0)),
-            }
         except Exception as exc:
             raise RuntimeError(f"semantic reward failed in env rank {self.rank}") from exc
 

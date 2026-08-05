@@ -1,5 +1,10 @@
 # Action Plan
 
+> Action 계약의 버전별 기준은
+> [ACTION_SPACE_VERSIONS.md](ACTION_SPACE_VERSIONS.md)를 참조한다.
+> 이 문서의 기존 `origin + normal` 내용은 V1 계약이다. 관찰에 사용한
+> 2048개 Point-M2AE 입력점 중 세 점을 선택하는 방식은 V2로 분리한다.
+
 ## 현재 우선순위
 
 이번 1일 학습 런에서는 action space를 새로 설계하지 않는다. 이미 observation graph dataset을 만들 때 사용한 더미 분할 정책을 그대로 차용해서, 학습 전 smoke test와 deterministic fallback action으로 사용한다.
